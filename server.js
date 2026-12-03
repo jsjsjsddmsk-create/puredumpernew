@@ -1,1204 +1,712 @@
-'use strict';
+‘use strict’;
 
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
-const dns = require('node:dns').promises;
-const net = require('node:net');
-const { randomUUID } = require('node:crypto');
-const cheerio = require('cheerio');
-const acorn = require('acorn');
-const postcss = require('postcss');
-const { zipSync, strToU8 } = require('fflate');
+const http = require(‘node:http’);
+const dns = require(‘node:dns’).promises;
+const net = require(‘node:net’);
+const path = require(‘node:path’);
+const fs = require(‘node:fs’);
 
-const PORT = Number(process.env.PORT || 3000);
-const ROOT = __dirname;
-const PUBLIC = path.join(ROOT, 'public');
+const cheerio = require(‘cheerio’);
+const acorn = require(‘acorn’);
+const postcss = require(‘postcss’);
+const archiver = require(‘archiver’);
 
-const MAX_BODY = 300 * 1024;
-const MAX_RESOURCE = 256 * 1024;
-const MAX_SCAN_BYTES = 1024 * 1024;
-const MAX_PAGES = 6;
-const MAX_ASSETS = 30;
-const TIMEOUT_MS = 12000;
+const PORT = process.env.PORT || 3000;
+const MAX_BODY = 4 * 1024 * 1024;
+const MAX_RESPONSE = 3 * 1024 * 1024;
+const MAX_PAGES = 8;
+const MAX_ASSETS = 40;
+const TIMEOUT = 15000;
 
-const rates = new Map();
-const scans = new Map();
+const limits = new Map();
 
-function ipv4Number(ip) {
-  return ip.split('.').reduce(
-    (n, part) => ((n << 8) | Number(part)) >>> 0,
-    0
-  );
+function json(res, status, data) {
+res.writeHead(status, {
+‘Content-Type’: ‘application/json; charset=utf-8’,
+‘Cache-Control’: ‘no-store’,
+‘X-Content-Type-Options’: ‘nosniff’
+});
+
+res.end(JSON.stringify(data));
 }
 
-function inV4(ip, network, bits) {
-  const mask = bits === 0
-    ? 0
-    : (0xffffffff << (32 - bits)) >>> 0;
+function isPrivateIP(ip) {
+if (net.isIP(ip) === 4) {
+const p = ip.split(’.’).map(Number);
+const [a, b] = p;
 
-  return (
-    (ipv4Number(ip) & mask) ===
-    (ipv4Number(network) & mask)
-  );
+return a === 0 ||
+  a === 10 ||
+  a === 127 ||
+  a >= 224 ||
+  (a === 100 && b >= 64 && b <= 127) ||
+  (a === 169 && b === 254) ||
+  (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 168) ||
+  (a === 192 && b === 0) ||
+  (a === 198 && (b === 18 || b === 19));
+
 }
 
-function isPublicIPv4(ip) {
-  if (net.isIP(ip) !== 4) return false;
+if (net.isIP(ip) === 6) {
+const x = ip.toLowerCase();
 
-  const blocked = [
-    ['0.0.0.0', 8],
-    ['10.0.0.0', 8],
-    ['100.64.0.0', 10],
-    ['127.0.0.0', 8],
-    ['169.254.0.0', 16],
-    ['172.16.0.0', 12],
-    ['192.0.0.0', 24],
-    ['192.0.2.0', 24],
-    ['192.88.99.0', 24],
-    ['192.168.0.0', 16],
-    ['198.18.0.0', 15],
-    ['198.51.100.0', 24],
-    ['203.0.113.0', 24],
-    ['224.0.0.0', 4],
-    ['240.0.0.0', 4]
-  ];
+return x === '::' ||
+  x === '::1' ||
+  x.startsWith('fc') ||
+  x.startsWith('fd') ||
+  /^fe[89ab]/.test(x) ||
+  x.startsWith('ff') ||
+  x.startsWith('::ffff:');
 
-  return !blocked.some(([network, bits]) =>
-    inV4(ip, network, bits)
-  );
 }
 
-function isPublicIPv6(ip) {
-  const clean = ip.toLowerCase().split('%')[0];
-
-  if (net.isIP(clean) !== 6 || clean.startsWith('::ffff:')) {
-    return false;
-  }
-
-  const first = parseInt(clean.split(':')[0] || '0', 16);
-
-  if (first < 0x2000 || first > 0x3fff) return false;
-
-  if (
-    clean.startsWith('2001:db8:') ||
-    clean.startsWith('2001:10:') ||
-    clean.startsWith('2002:')
-  ) {
-    return false;
-  }
-
-  return true;
+return true;
 }
 
-async function resolvePublic(host) {
-  const normalized = host.toLowerCase().replace(/^\[|\]$/g, '');
-
-  if (
-    !normalized ||
-    normalized === 'localhost' ||
-    normalized.endsWith('.localhost') ||
-    normalized.endsWith('.local')
-  ) {
-    throw new Error('الوجهة محلية وغير مسموحة.');
-  }
-
-  const family = net.isIP(normalized);
-
-  if (family === 4) {
-    if (!isPublicIPv4(normalized)) {
-      throw new Error('عنوان IP خاص أو محجوز.');
-    }
-
-    return { address: normalized, family };
-  }
-
-  if (family === 6) {
-    if (!isPublicIPv6(normalized)) {
-      throw new Error('عنوان IPv6 خاص أو محجوز.');
-    }
-
-    return { address: normalized, family };
-  }
-
-  const addresses = await dns.lookup(normalized, {
-    all: true,
-    verbatim: true
-  });
-
-  if (
-    !addresses.length ||
-    addresses.some(r =>
-      !(r.family === 4
-        ? isPublicIPv4(r.address)
-        : isPublicIPv6(r.address))
-    )
-  ) {
-    throw new Error('DNS يشير إلى عنوان خاص أو محجوز.');
-  }
-
-  const selected =
-    addresses.find(r => r.family === 4) || addresses[0];
-
-  return {
-    address: selected.address,
-    family: selected.family
-  };
+async function checkURL(url) {
+if (![‘http:’, ‘https:’].includes(url.protocol)) {
+throw new Error(‘Only HTTP and HTTPS are allowed.’);
 }
 
-function validateUrl(url) {
-  if (!['http:', 'https:'].includes(url.protocol)) {
-    throw new Error('المسموح فقط HTTP و HTTPS.');
-  }
-
-  if (url.username || url.password) {
-    throw new Error('روابط بيانات الدخول غير مسموحة.');
-  }
-
-  if (url.href.length > 2048) {
-    throw new Error('الرابط أطول من الحد المسموح.');
-  }
+if (url.username || url.password) {
+throw new Error(‘URL credentials are blocked.’);
 }
 
-function rawRequest(url, pinned, signal, maxBytes) {
-  return new Promise((resolve, reject) => {
-    const transport = url.protocol === 'https:'
-      ? require('node:https')
-      : require('node:http');
+const host = url.hostname.replace(/^[|]$/g, ‘’);
 
-    const hostname = url.hostname.replace(/^\[|\]$/g, '');
-
-    const options = {
-      protocol: url.protocol,
-      hostname,
-      port: url.port || (url.protocol === 'https:' ? 443 : 80),
-      method: 'GET',
-
-      path: `${url.pathname || '/'}${url.search}`,
-
-      headers: {
-        'User-Agent': 'MARAWAN-PRIV/2.0',
-        Accept: 'text/html,application/javascript,text/css,application/json,image/*,*/*;q=0.5',
-        'Accept-Encoding': 'identity'
-      },
-
-      agent: false,
-      signal,
-
-      lookup: (name, opts, callback) => {
-        if (opts?.all) {
-          callback(null, [
-            {
-              address: pinned.address,
-              family: pinned.family
-            }
-          ]);
-        } else {
-          callback(null, pinned.address, pinned.family);
-        }
-      },
-
-      servername: net.isIP(hostname) ? undefined : hostname
-    };
-
-    const request = transport.request(options, response => {
-      const status = response.statusCode || 0;
-
-      if ([301, 302, 303, 307, 308].includes(status)) {
-        response.resume();
-
-        resolve({
-          status,
-          location: response.headers.location || '',
-          headers: response.headers
-        });
-
-        return;
-      }
-
-      if (status < 200 || status >= 300) {
-        response.resume();
-
-        reject(
-          new Error(`HTTP ${status}`)
-        );
-
-        return;
-      }
-
-      const declared = Number(
-        response.headers['content-length'] || 0
-      );
-
-      if (declared > maxBytes) {
-        response.destroy();
-        reject(new Error('حجم المورد أكبر من الحد المسموح.'));
-        return;
-      }
-
-      const chunks = [];
-      let size = 0;
-
-      response.on('data', chunk => {
-        size += chunk.length;
-
-        if (size > maxBytes) {
-          response.destroy(
-            new Error('حجم المورد أكبر من الحد المسموح.')
-          );
-
-          return;
-        }
-
-        chunks.push(chunk);
-      });
-
-      response.on('end', () => {
-        resolve({
-          status,
-          buffer: Buffer.concat(chunks),
-          contentType: String(
-            response.headers['content-type'] || ''
-          ),
-          finalUrl: url.href
-        });
-      });
-
-      response.on('error', reject);
-    });
-
-    request.setTimeout(TIMEOUT_MS, () => {
-      request.destroy(
-        new Error('انتهت مهلة الاتصال.')
-      );
-    });
-
-    request.on('error', reject);
-    request.end();
-  });
+if (
+host === ‘localhost’ ||
+host.endsWith(’.localhost’) ||
+host.endsWith(’.local’)
+) {
+throw new Error(‘Private destinations are blocked.’);
 }
 
-async function fetchPublic(raw, signal, remaining) {
-  let current;
-
-  try {
-    current = new URL(raw);
-  } catch {
-    throw new Error('الرابط غير صالح.');
-  }
-
-  for (let hop = 0; hop <= 4; hop++) {
-    if (signal?.aborted) {
-      throw new Error('تم إيقاف الفحص.');
-    }
-
-    validateUrl(current);
-
-    const pinned = await resolvePublic(current.hostname);
-
-    const maxBytes = Math.max(
-      1,
-      Math.min(MAX_RESOURCE, remaining)
-    );
-
-    const result = await rawRequest(
-      current,
-      pinned,
-      signal,
-      maxBytes
-    );
-
-    if (result.location) {
-      if (hop === 4) {
-        throw new Error('تجاوز الحد الأقصى للتحويلات.');
-      }
-
-      current = new URL(result.location, current);
-      continue;
-    }
-
-    return {
-      ...result,
-      finalUrl: current.href,
-      text: result.buffer.toString('utf8')
-    };
-  }
-
-  throw new Error('تعذر إكمال التحويلات.');
+if (net.isIP(host)) {
+if (isPrivateIP(host)) {
+throw new Error(‘Private IP addresses are blocked.’);
 }
 
-function json(res, status, value) {
-  if (res.headersSent) return;
+return;
 
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff'
-  });
-
-  res.end(JSON.stringify(value));
 }
 
-function rateLimited(req, res) {
-  const ip = req.socket.remoteAddress || 'unknown';
-  const now = Date.now();
+const records = await dns.lookup(host, {
+all: true,
+verbatim: true
+});
 
-  const item = rates.get(ip) || {
-    start: now,
-    count: 0
-  };
+if (!records.length || records.some(x => isPrivateIP(x.address))) {
+throw new Error(‘Private or reserved DNS destination blocked.’);
+}
+}
 
-  if (now - item.start > 60000) {
-    item.start = now;
-    item.count = 0;
-  }
+function rateLimit(req, res) {
+const ip = req.socket.remoteAddress || ‘unknown’;
+const now = Date.now();
 
-  item.count++;
-  rates.set(ip, item);
+let item = limits.get(ip);
 
-  if (item.count > 12) {
-    json(res, 429, {
-      error: 'طلبات كثيرة. انتظر دقيقة.'
-    });
+if (!item || now - item.start > 60000) {
+item = { start: now, count: 0 };
+}
 
-    return true;
-  }
+item.count++;
+limits.set(ip, item);
 
-  return false;
+if (item.count > 40) {
+json(res, 429, { error: ‘Rate limit exceeded.’ });
+return true;
+}
+
+return false;
 }
 
 function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let body = '';
+return new Promise((resolve, reject) => {
+let body = ‘’;
 
-    req.setEncoding('utf8');
-
-    req.on('data', chunk => {
-      body += chunk;
-
-      if (Buffer.byteLength(body) > MAX_BODY) {
-        reject(new Error('محتوى الطلب أكبر من الحد المسموح.'));
-        req.destroy();
-      }
-    });
-
-    req.on('end', () => {
-      try {
-        resolve(JSON.parse(body || '{}'));
-      } catch {
-        reject(new Error('صيغة JSON غير صالحة.'));
-      }
-    });
-
-    req.on('error', reject);
-  });
-}
-
-function safeName(name) {
-  return name
-    .replace(/[^a-z0-9._-]/gi, '_')
-    .slice(0, 80) || 'resource';
-}
-
-function sendSse(res, event) {
-  if (!res.destroyed && !res.writableEnded) {
-    res.write(`data: ${JSON.stringify(event)}\n\n`);
+req.on('data', chunk => {
+  body += chunk;
+  if (Buffer.byteLength(body) > MAX_BODY) {
+    reject(new Error('Request too large.'));
+    req.destroy();
   }
-}
-
-const extOf = url => {
-  const ext = path.extname(
-    new URL(url).pathname
-  ).toLowerCase();
-
-  return /^\.[a-z0-9]{1,8}$/.test(ext)
-    ? ext
-    : '.bin';
-};
-
-// ---------------- SCAN ----------------
-
-async function crawl(raw, signal, emit) {
-  let consumed = 0;
-
-  const pages = [];
-  const scripts = [];
-  const stylesheets = [];
-  const assets = [];
-  const errors = [];
-
-  const queue = [new URL(raw).href];
-
-  const seenPages = new Set();
-  const seenResources = new Set();
-
-  const origin = new URL(raw).origin;
-
-  const note = (message, level = 'info') => {
-    emit({
-      type: 'log',
-      level,
-      message,
-      at: new Date().toISOString()
-    });
-  };
-
-  while (
-    queue.length &&
-    pages.length < MAX_PAGES &&
-    consumed < MAX_SCAN_BYTES
-  ) {
-    if (signal.aborted) {
-      throw new Error('تم إلغاء الفحص.');
-    }
-
-    const pageUrl = queue.shift();
-
-    if (seenPages.has(pageUrl)) continue;
-
-    seenPages.add(pageUrl);
-
-    note(`جارٍ جلب الصفحة: ${pageUrl}`);
-
-    try {
-      const response = await fetchPublic(
-        pageUrl,
-        signal,
-        MAX_SCAN_BYTES - consumed
-      );
-
-      consumed += response.buffer.length;
-
-      if (
-        !response.contentType.toLowerCase().includes('html') &&
-        !/^\s*(<!doctype html|<html)/i.test(response.text)
-      ) {
-        continue;
-      }
-
-      const $ = cheerio.load(response.text);
-
-      const title =
-        $('title').first().text().trim() ||
-        new URL(response.finalUrl).hostname;
-
-      pages.push({
-        url: response.finalUrl,
-        title,
-        status: response.status,
-        html: response.text,
-        size: response.buffer.length
-      });
-
-      note(`تم جلب الصفحة: ${title}`, 'success');
-
-      const addResource = (rawRef, type) => {
-        if (
-          !rawRef ||
-          /^(data:|javascript:|mailto:|tel:|#)/i.test(rawRef) ||
-          seenResources.size >= MAX_ASSETS
-        ) {
-          return;
-        }
-
-        try {
-          const u = new URL(rawRef, response.finalUrl);
-
-          if (
-            !['http:', 'https:'].includes(u.protocol) ||
-            seenResources.has(u.href)
-          ) {
-            return;
-          }
-
-          seenResources.add(u.href);
-
-          assets.push({
-            url: u.href,
-            type,
-            size: 0,
-            status: 'queued'
-          });
-        } catch {}
-      };
-
-      $('script[src]').each((_, el) =>
-        addResource($(el).attr('src'), 'javascript')
-      );
-
-      $('link[rel~="stylesheet"][href]').each((_, el) =>
-        addResource($(el).attr('href'), 'stylesheet')
-      );
-
-      $('img[src],source[src],video[src],audio[src],link[rel~="icon"][href]')
-        .each((_, el) => {
-          addResource(
-            $(el).attr('src') || $(el).attr('href'),
-            (el.tagName || 'asset').toLowerCase()
-          );
-        });
-
-      $('a[href]').each((_, el) => {
-        if (queue.length + pages.length >= MAX_PAGES) return;
-
-        try {
-          const u = new URL(
-            $(el).attr('href'),
-            response.finalUrl
-          );
-
-          u.hash = '';
-
-          if (
-            u.origin === origin &&
-            ['http:', 'https:'].includes(u.protocol) &&
-            !seenPages.has(u.href) &&
-            !queue.includes(u.href)
-          ) {
-            queue.push(u.href);
-          }
-        } catch {}
-      });
-
-    } catch (error) {
-      errors.push({
-        url: pageUrl,
-        error: error.message
-      });
-
-      note(error.message, 'error');
-    }
-  }
-
-  for (
-    let i = 0;
-    i < assets.length && consumed < MAX_SCAN_BYTES;
-    i++
-  ) {
-    if (signal.aborted) {
-      throw new Error('تم إلغاء الفحص.');
-    }
-
-    const asset = assets[i];
-
-    if (asset.status !== 'queued') continue;
-
-    try {
-      const response = await fetchPublic(
-        asset.url,
-        signal,
-        MAX_SCAN_BYTES - consumed
-      );
-
-      consumed += response.buffer.length;
-
-      asset.url = response.finalUrl;
-      asset.size = response.buffer.length;
-      asset.contentType = response.contentType;
-      asset.status = 'fetched';
-
-      asset.filename =
-        `assets/${String(i + 1).padStart(2, '0')}-` +
-        safeName(
-          path.basename(new URL(response.finalUrl).pathname) ||
-          `resource${extOf(response.finalUrl)}`
-        );
-
-      asset.buffer = response.buffer;
-
-      if (asset.type === 'javascript') {
-        asset.text = response.text;
-
-        scripts.push({
-          url: response.finalUrl,
-          text: response.text,
-          size: response.buffer.length
-        });
-      }
-
-      if (asset.type === 'stylesheet') {
-        asset.text = response.text;
-
-        stylesheets.push({
-          url: response.finalUrl,
-          text: response.text,
-          size: response.buffer.length
-        });
-      }
-
-    } catch (error) {
-      asset.status = 'failed';
-      asset.error = error.message;
-
-      errors.push({
-        url: asset.url,
-        error: error.message
-      });
-    }
-  }
-
-  const id = randomUUID();
-
-  const scan = {
-    id,
-    createdAt: new Date().toISOString(),
-    source: raw,
-    pages,
-    scripts,
-    stylesheets,
-    assets,
-    errors,
-    consumed
-  };
-
-  scans.set(id, scan);
-
-  while (scans.size > 8) {
-    scans.delete(scans.keys().next().value);
-  }
-
-  emit({
-    type: 'result',
-    scanId: id,
-    createdAt: scan.createdAt,
-    source: raw,
-    pages,
-    scripts,
-    stylesheets,
-    assets: assets.map(({ buffer, ...item }) => item),
-    errors,
-    consumedBytes: consumed,
-    limits: {
-      maxPages: MAX_PAGES,
-      maxAssets: MAX_ASSETS,
-      maxScanBytes: MAX_SCAN_BYTES
-    }
-  });
-
-  note('انتهى الفحص بنجاح.', 'success');
-}
-
-// ---------------- ANALYZE ----------------
-
-function analyze(body) {
-  const source = String(body.source || '');
-
-  if (Buffer.byteLength(source) > MAX_BODY) {
-    throw new Error('النص أكبر من حد 300 KB.');
-  }
-
-  const type = String(body.type || '').toLowerCase();
-  const findings = [];
-
-  if (type === 'javascript' || type === 'js') {
-    try {
-      const ast = acorn.parse(source, {
-        ecmaVersion: 'latest',
-        sourceType: 'module',
-        allowHashBang: true
-      });
-
-      let functions = 0;
-      let imports = 0;
-      let calls = 0;
-
-      (function walk(node) {
-        if (!node || typeof node !== 'object') return;
-
-        if (/Function/.test(node.type)) functions++;
-        if (node.type === 'ImportDeclaration') imports++;
-        if (node.type === 'CallExpression') calls++;
-
-        for (const value of Object.values(node)) {
-          if (Array.isArray(value)) {
-            value.forEach(walk);
-          } else if (
-            value &&
-            typeof value === 'object' &&
-            typeof value.type === 'string'
-          ) {
-            walk(value);
-          }
-        }
-      })(ast);
-
-      findings.push({
-        ok: true,
-        engine: 'Acorn',
-        message: `صياغة سليمة؛ ${functions} دوال، ${imports} imports، ${calls} استدعاءات.`
-      });
-
-    } catch (error) {
-      findings.push({
-        ok: false,
-        engine: 'Acorn',
-        message: error.message
-      });
-    }
-
-  } else if (type === 'css') {
-    try {
-      const root = postcss.parse(source);
-
-      let rules = 0;
-      let declarations = 0;
-
-      root.walkRules(() => rules++);
-      root.walkDecls(() => declarations++);
-
-      findings.push({
-        ok: true,
-        engine: 'PostCSS',
-        message: `صياغة سليمة؛ ${rules} قواعد و${declarations} خصائص.`
-      });
-
-    } catch (error) {
-      findings.push({
-        ok: false,
-        engine: 'PostCSS',
-        message: error.message
-      });
-    }
-
-  } else if (type === 'html') {
-    const $ = cheerio.load(source);
-
-    const images = $('img').length;
-    const missingAlt = $('img:not([alt])').length;
-
-    findings.push({
-      ok: true,
-      engine: 'Cheerio',
-      message: `تم تحليل ${$('*').length} عناصر.`
-    });
-
-    findings.push({
-      ok: Boolean($('title').text().trim()),
-      engine: 'Title',
-      message: $('title').text().trim() || 'لا يوجد عنوان.'
-    });
-
-    findings.push({
-      ok: Boolean($('html').attr('lang')),
-      engine: 'Language',
-      message: $('html').attr('lang') || 'لا توجد لغة محددة.'
-    });
-
-    findings.push({
-      ok: missingAlt === 0,
-      engine: 'Images',
-      message: `${missingAlt} صور بلا alt من أصل ${images}.`
-    });
-
-  } else {
-    throw new Error('اختر HTML أو JavaScript أو CSS.');
-  }
-
-  return findings;
-}
-
-// ---------------- FORMAT ----------------
-
-async function formatSource(body) {
-  const source = String(body.source || '');
-
-  if (Buffer.byteLength(source) > MAX_BODY) {
-    throw new Error('النص أكبر من حد 300 KB.');
-  }
-
-  const type = String(
-    body.type || 'javascript'
-  ).toLowerCase();
-
-  const prettier = await import('prettier');
-
-  const plugins = [];
-
-  if (type === 'html') {
-    plugins.push(
-      (await import('prettier/plugins/html')).default
-    );
-  } else if (type === 'css') {
-    plugins.push(
-      (await import('prettier/plugins/postcss')).default
-    );
-  } else if (type === 'javascript' || type === 'js') {
-    plugins.push(
-      (await import('prettier/plugins/babel')).default,
-      (await import('prettier/plugins/estree')).default
-    );
-  } else {
-    throw new Error('نوع التنسيق غير مدعوم.');
-  }
-
-  const parser =
-    type === 'html' ? 'html' :
-    type === 'css' ? 'css' :
-    'babel';
-
-  return prettier.format(source, {
-    parser,
-    plugins,
-    singleQuote: true,
-    semi: true,
-    printWidth: 90
-  });
-}
-
-// ---------------- ZIP EXPORT ----------------
-
-function createZip(res, scan) {
-  const files = {};
-
-  const manifest = {
-    tool: 'MARAWAN PRIV',
-    source: scan.source,
-    createdAt: scan.createdAt,
-    pages: [],
-    scripts: [],
-    stylesheets: [],
-    assets: [],
-    errors: scan.errors
-  };
-
-  scan.pages.forEach((page, index) => {
-    const name =
-      `pages/page-${String(index + 1).padStart(2, '0')}.html`;
-
-    files[name] = strToU8(page.html);
-
-    manifest.pages.push({
-      file: name,
-      url: page.url,
-      title: page.title,
-      size: page.size
-    });
-  });
-
-  scan.scripts.forEach((item, index) => {
-    const name =
-      `scripts/script-${String(index + 1).padStart(2, '0')}.js`;
-
-    files[name] = strToU8(item.text);
-
-    manifest.scripts.push({
-      file: name,
-      url: item.url,
-      size: item.size
-    });
-  });
-
-  scan.stylesheets.forEach((item, index) => {
-    const name =
-      `styles/style-${String(index + 1).padStart(2, '0')}.css`;
-
-    files[name] = strToU8(item.text);
-
-    manifest.stylesheets.push({
-      file: name,
-      url: item.url,
-      size: item.size
-    });
-  });
-
-  scan.assets
-    .filter(item => item.buffer)
-    .forEach(item => {
-      files[item.filename] = new Uint8Array(item.buffer);
-
-      manifest.assets.push({
-        file: item.filename,
-        url: item.url,
-        type: item.type,
-        size: item.size,
-        contentType: item.contentType
-      });
-    });
-
-  files['manifest.json'] = strToU8(
-    JSON.stringify(manifest, null, 2)
-  );
-
-  files['README.txt'] = strToU8(
-    'MARAWAN PRIV\n' +
-    'لقطة محدودة للمصادر العامة؛ راجع manifest.json.\n'
-  );
-
-  const output = Buffer.from(
-    zipSync(files, { level: 6 })
-  );
-
-  res.writeHead(200, {
-    'Content-Type': 'application/zip',
-    'Content-Length': output.length,
-    'Content-Disposition':
-      `attachment; filename="MARAWAN-${scan.id.slice(0, 8)}.zip"`,
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff'
-  });
-
-  res.end(output);
-}
-
-// ---------------- STATIC FILES ----------------
-
-const MIME_TYPES = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.map': 'application/json; charset=utf-8'
-};
-
-function serveStatic(req, res, pathname) {
-  let decodedPath;
-
+});
+req.on('end', () => {
   try {
-    decodedPath = decodeURIComponent(pathname || '/');
+    resolve(JSON.parse(body || '{}'));
   } catch {
-    res.writeHead(400);
-    return res.end('Bad request');
+    reject(new Error('Invalid JSON.'));
   }
+});
+req.on('error', reject);
 
-  const relativePath = decodedPath === '/'
-    ? 'index.html'
-    : decodedPath.replace(/^\/+/, '');
-
-  const fullPath = path.resolve(PUBLIC, relativePath);
-  const relativeCheck = path.relative(PUBLIC, fullPath);
-
-  if (
-    relativeCheck.startsWith('..') ||
-    path.isAbsolute(relativeCheck)
-  ) {
-    res.writeHead(403);
-    return res.end('Forbidden');
-  }
-
-  function sendFile(targetPath, fallback = false) {
-    fs.readFile(targetPath, (error, data) => {
-      if (error && fallback && decodedPath === '/') {
-        return sendFile(
-          path.join(ROOT, 'index.html'),
-          false
-        );
-      }
-
-      if (error) {
-        console.error(
-          `[STATIC 404] ${decodedPath}: ${error.code}`
-        );
-
-        res.writeHead(404, {
-          'Content-Type': 'text/plain; charset=utf-8',
-          'Cache-Control': 'no-store'
-        });
-
-        return res.end(`Not Found: ${decodedPath}`);
-      }
-
-      res.writeHead(200, {
-        'Content-Type':
-          MIME_TYPES[path.extname(targetPath).toLowerCase()] ||
-          'application/octet-stream',
-
-        'Content-Length': data.length,
-        'Cache-Control': 'no-cache',
-        'X-Content-Type-Options': 'nosniff',
-        'Referrer-Policy': 'no-referrer',
-
-        'Content-Security-Policy':
-          "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
-      });
-
-      res.end(req.method === 'HEAD' ? undefined : data);
-    });
-  }
-
-  sendFile(fullPath, true);
+});
 }
 
-// ---------------- SERVER ----------------
+async function fetchPublic(raw) {
+let url = new URL(raw);
 
-const server = http.createServer(async (req, res) => {
-  const requestUrl = new URL(
-    req.url || '/',
-    'http://localhost'
-  );
+for (let i = 0; i <= 4; i++) {
+await checkURL(url);
 
-  const pathname = requestUrl.pathname;
-
-  // Health check
-  if (
-    req.method === 'GET' &&
-    pathname === '/api/health'
-  ) {
-    return json(res, 200, {
-      ok: true,
-      service: 'MARAWAN PRIV',
-      node: process.version
-    });
-  }
-
-  // Website scanner
-  if (
-    req.method === 'GET' &&
-    pathname === '/api/scan'
-  ) {
-    if (rateLimited(req, res)) return;
-
-    const target = requestUrl.searchParams.get('url') || '';
-
-    let parsed;
-
-    try {
-      parsed = new URL(target);
-      validateUrl(parsed);
-      await resolvePublic(parsed.hostname);
-    } catch (error) {
-      return json(res, 400, {
-        error: error.message
-      });
+const controller = new AbortController();
+const timer = setTimeout(() => controller.abort(), TIMEOUT);
+let response;
+try {
+  response = await fetch(url, {
+    redirect: 'manual',
+    signal: controller.signal,
+    headers: {
+      'User-Agent': 'MARAWAN-PRIV/2.0',
+      'Accept': '*/*'
     }
-
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream; charset=utf-8',
-      'Cache-Control': 'no-cache, no-transform',
-      Connection: 'keep-alive',
-      'X-Accel-Buffering': 'no',
-      'X-Content-Type-Options': 'nosniff'
-    });
-
-    res.write(': scan stream connected\n\n');
-
-    const controller = new AbortController();
-
-    res.on('close', () => controller.abort());
-
-    sendSse(res, {
-      type: 'log',
-      level: 'info',
-      message: `بدء الفحص: ${parsed.href}`,
-      at: new Date().toISOString()
-    });
-
-    try {
-      await crawl(
-        parsed.href,
-        controller.signal,
-        event => sendSse(res, event)
-      );
-
-      sendSse(res, { type: 'done' });
-
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        sendSse(res, {
-          type: 'failure',
-          message: error.message
-        });
-      }
-
-    } finally {
-      if (!res.writableEnded && !res.destroyed) {
-        res.end();
-      }
-    }
-
-    return;
-  }
-
-  // Analyze / Format / Export
-  if (
-    req.method === 'POST' &&
-    [
-      '/api/analyze',
-      '/api/format',
-      '/api/export'
-    ].includes(pathname)
-  ) {
-    if (rateLimited(req, res)) return;
-
-    try {
-      const body = await readBody(req);
-
-      if (pathname === '/api/analyze') {
-        return json(res, 200, {
-          findings: analyze(body)
-        });
-      }
-
-      if (pathname === '/api/format') {
-        return json(res, 200, {
-          formatted: await formatSource(body)
-        });
-      }
-
-      const scan = scans.get(
-        String(body.scanId || '')
-      );
-
-      if (!scan) {
-        return json(res, 404, {
-          error: 'نتيجة الفحص غير موجودة؛ أعد الفحص.'
-        });
-      }
-
-      return createZip(res, scan);
-
-    } catch (error) {
-      const status = error.message.includes('أكبر من الحد')
-        ? 413
-        : 400;
-
-      return json(res, status, {
-        error: error.message
-      });
-    }
-  }
-
-  // Homepage and static files
-  if (
-    req.method === 'GET' ||
-    req.method === 'HEAD'
-  ) {
-    return serveStatic(req, res, pathname);
-  }
-
-  res.writeHead(405, {
-    Allow: 'GET, HEAD, POST'
   });
+} finally {
+  clearTimeout(timer);
+}
+if ([301, 302, 303, 307, 308].includes(response.status)) {
+  const location = response.headers.get('location');
+  if (!location || i === 4) {
+    throw new Error('Redirect limit exceeded.');
+  }
+  url = new URL(location, url);
+  continue;
+}
+if (!response.ok) {
+  throw new Error(`HTTP ${response.status}`);
+}
+const reader = response.body.getReader();
+const chunks = [];
+let total = 0;
+while (true) {
+  const result = await reader.read();
+  if (result.done) break;
+  total += result.value.byteLength;
+  if (total > MAX_RESPONSE) {
+    await reader.cancel();
+    throw new Error('Resource exceeds size limit.');
+  }
+  chunks.push(Buffer.from(result.value));
+}
+const buffer = Buffer.concat(chunks);
+return {
+  text: buffer.toString('utf8'),
+  buffer,
+  url: url.href,
+  status: response.status,
+  contentType: response.headers.get('content-type') || ''
+};
 
-  res.end('Method not allowed');
+}
+
+throw new Error(‘Unable to fetch resource.’);
+}
+
+function decodeStrings(source) {
+let output = source;
+let changes = 0;
+
+// Decode hexadecimal string escapes.
+output = output.replace(
+/\x([0-9a-fA-F]{2})/g,
+(_, hex) => {
+changes++;
+return String.fromCharCode(parseInt(hex, 16));
+}
+);
+
+// Decode Unicode escapes.
+output = output.replace(
+/\u([0-9a-fA-F]{4})/g,
+(_, hex) => {
+changes++;
+return String.fromCharCode(parseInt(hex, 16));
+}
+);
+
+// Decode Unicode code point escapes.
+output = output.replace(
+/\u{([0-9a-fA-F]+)}/g,
+(_, hex) => {
+changes++;
+return String.fromCodePoint(parseInt(hex, 16));
+}
+);
+
+return { output, changes };
+}
+
+function decodeBase64Strings(source) {
+let changes = 0;
+
+const output = source.replace(
+/atob(\s*([’”])([A-Za-z0-9+/=]{8,})\1\s*)/g,
+(match, quote, value) => {
+try {
+const decoded = Buffer.from(value, ‘base64’).toString(‘utf8’);
+
+    if (!decoded || /[\x00-\x08\x0E-\x1F]/.test(decoded)) {
+      return match;
+    }
+    changes++;
+    return JSON.stringify(decoded);
+  } catch {
+    return match;
+  }
+}
+
+);
+
+return { output, changes };
+}
+
+function inspectJavaScript(source) {
+const findings = [];
+
+const patterns = [
+[‘Eval usage’, /\beval\s*(/g],
+[‘Function constructor’, /\bnew\s+Function\s*(/g],
+[‘Base64 decoder’, /\batob\s*(/g],
+[‘Hexadecimal escapes’, /\x[0-9a-fA-F]{2}/g],
+[‘Unicode escapes’, /\u[0-9a-fA-F]{4}/g],
+[‘String array pattern’, /[[’”][^’”]{1,40}’”{4,}]/g],
+[‘Browser document writing’, /document.write\s*(/g],
+[‘Dynamic script creation’, /createElement\s*(\s*[’”]script[’”]\s*)/g]
+];
+
+for (const [name, regex] of patterns) {
+const matches = source.match(regex);
+
+if (matches) {
+  findings.push({
+    name,
+    count: matches.length,
+    severity: name.includes('Eval') ||
+      name.includes('Function') ? 'warning' : 'info'
+  });
+}
+
+}
+
+return findings;
+}
+
+async function beautify(source, type) {
+const prettier = await import(‘prettier’);
+
+const plugins = [];
+
+let parser = ‘babel’;
+
+if (type === ‘html’) {
+parser = ‘html’;
+plugins.push((await import(‘prettier/plugins/html’)).default);
+} else if (type === ‘css’) {
+parser = ‘css’;
+plugins.push((await import(‘prettier/plugins/postcss’)).default);
+} else {
+plugins.push(
+(await import(‘prettier/plugins/babel’)).default,
+(await import(‘prettier/plugins/estree’)).default
+);
+}
+
+return prettier.format(source, {
+parser,
+plugins,
+semi: true,
+singleQuote: true,
+printWidth: 90
+});
+}
+
+async function deobfuscate(source) {
+let output = source;
+
+const results = [];
+
+const decoded = decodeStrings(output);
+output = decoded.output;
+
+results.push({
+tool: ‘Hex / Unicode Decoder’,
+changes: decoded.changes
 });
 
-// ---------------- START ----------------
+const base64 = decodeBase64Strings(output);
+output = base64.output;
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log('================================');
-  console.log('MARAWAN PRIV STARTED');
-  console.log(`PORT: ${PORT}`);
-  console.log(`ROOT: ${ROOT}`);
-  console.log(`PUBLIC: ${PUBLIC}`);
+results.push({
+tool: ‘Static Base64 Decoder’,
+changes: base64.changes
+});
 
-  console.log(
-    'HOMEPAGE:',
-    fs.existsSync(path.join(PUBLIC, 'index.html'))
-      ? 'FOUND'
-      : 'NOT FOUND'
+const findings = inspectJavaScript(output);
+
+results.push({
+tool: ‘Obfuscation Inspector’,
+findings
+});
+
+let formatted = output;
+let formattingError = null;
+
+try {
+formatted = await beautify(output, ‘javascript’);
+} catch (e) {
+formattingError = e.message;
+}
+
+return {
+success: true,
+originalLength: source.length,
+outputLength: formatted.length,
+formatted,
+results,
+formattingError,
+note: ‘Static analysis only. Protected commercial obfuscators and runtime-generated code are not automatically reversed.’
+};
+}
+
+async function analyze(body) {
+const source = String(body.source || ‘’);
+const type = String(body.type || ‘javascript’).toLowerCase();
+
+const findings = [];
+
+if (type === ‘javascript’ || type === ‘js’) {
+try {
+const ast = acorn.parse(source, {
+ecmaVersion: ‘latest’,
+sourceType: ‘module’,
+allowHashBang: true
+});
+
+  let functions = 0;
+  let calls = 0;
+  let imports = 0;
+  function walk(node) {
+    if (!node || typeof node !== 'object') return;
+    if (/Function/.test(node.type)) functions++;
+    if (node.type === 'CallExpression') calls++;
+    if (node.type === 'ImportDeclaration') imports++;
+    for (const key of Object.keys(node)) {
+      const value = node[key];
+      if (Array.isArray(value)) value.forEach(walk);
+      else if (value && typeof value.type === 'string') walk(value);
+    }
+  }
+  walk(ast);
+  findings.push({
+    engine: 'JavaScript AST',
+    ok: true,
+    message: `${functions} functions, ${calls} calls, ${imports} imports.`
+  });
+} catch (e) {
+  findings.push({
+    engine: 'JavaScript Syntax',
+    ok: false,
+    message: e.message
+  });
+}
+findings.push({
+  engine: 'Obfuscation Inspector',
+  ok: true,
+  message: JSON.stringify(inspectJavaScript(source))
+});
+
+}
+
+if (type === ‘css’) {
+try {
+const root = postcss.parse(source);
+
+  let rules = 0;
+  let declarations = 0;
+  root.walkRules(() => rules++);
+  root.walkDecls(() => declarations++);
+  findings.push({
+    engine: 'PostCSS',
+    ok: true,
+    message: `${rules} rules and ${declarations} declarations.`
+  });
+} catch (e) {
+  findings.push({
+    engine: 'PostCSS',
+    ok: false,
+    message: e.message
+  });
+}
+
+}
+
+if (type === ‘html’) {
+const $ = cheerio.load(source);
+
+findings.push({
+  engine: 'HTML Inspector',
+  ok: true,
+  message: `${$(' *').length} elements, ${$('script').length} scripts.`
+});
+if (!$('title').text().trim()) {
+  findings.push({
+    engine: 'SEO',
+    ok: false,
+    message: 'Missing page title.'
+  });
+}
+if (!$('html').attr('lang')) {
+  findings.push({
+    engine: 'Accessibility',
+    ok: false,
+    message: 'Missing language attribute.'
+  });
+}
+const images = $('img').length;
+const missing = $('img:not([alt])').length;
+findings.push({
+  engine: 'Image Accessibility',
+  ok: missing === 0,
+  message: `${missing} images without alt text out of ${images}.`
+});
+
+}
+
+return findings;
+}
+
+async function crawl(raw) {
+const start = new URL(raw);
+const origin = start.origin;
+
+const queue = [start.href];
+const seen = new Set();
+
+const pages = [];
+const scripts = [];
+const styles = [];
+const assets = [];
+const errors = [];
+
+while (queue.length && pages.length < MAX_PAGES) {
+const current = queue.shift();
+
+if (seen.has(current)) continue;
+seen.add(current);
+try {
+  const result = await fetchPublic(current);
+  if (
+    !result.contentType.includes('text/html') &&
+    !/<html|<!doctype html/i.test(result.text)
+  ) continue;
+  const $ = cheerio.load(result.text);
+  pages.push({
+    url: result.url,
+    html: result.text,
+    title: $('title').text().trim(),
+    status: result.status
+  });
+  function addAsset(raw, kind) {
+    try {
+      const url = new URL(raw, result.url);
+      if (!['http:', 'https:'].includes(url.protocol)) return;
+      if (assets.some(x => x.url === url.href)) return;
+      if (assets.length >= MAX_ASSETS) return;
+      assets.push({ url: url.href, type: kind });
+      if (kind === 'javascript') scripts.push(url.href);
+      if (kind === 'stylesheet') styles.push(url.href);
+    } catch {}
+  }
+  $('script[src]').each((_, el) =>
+    addAsset($(el).attr('src'), 'javascript')
   );
+  $('link[rel~="stylesheet"][href]').each((_, el) =>
+    addAsset($(el).attr('href'), 'stylesheet')
+  );
+  $('[src]').each((_, el) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'script') {
+      addAsset($(el).attr('src'), tag);
+    }
+  });
+  $('a[href]').each((_, el) => {
+    try {
+      const u = new URL($(el).attr('href'), result.url);
+      u.hash = '';
+      if (
+        u.origin === origin &&
+        !seen.has(u.href) &&
+        queue.length < MAX_PAGES
+      ) {
+        queue.push(u.href);
+      }
+    } catch {}
+  });
+} catch (e) {
+  errors.push({
+    url: current,
+    error: e.message
+  });
+}
 
-  console.log('================================');
+}
+
+async function fetchGroup(urls, type) {
+const result = [];
+
+for (const url of urls.slice(0, MAX_ASSETS)) {
+  try {
+    const item = await fetchPublic(url);
+    result.push({
+      url: item.url,
+      text: item.text,
+      type,
+      status: item.status
+    });
+  } catch (e) {
+    errors.push({ url, error: e.message });
+  }
+}
+return result;
+
+}
+
+const [js, css] = await Promise.all([
+fetchGroup(scripts, ‘javascript’),
+fetchGroup(styles, ‘stylesheet’)
+]);
+
+return {
+pages,
+scripts: js,
+stylesheets: css,
+assets,
+errors
+};
+}
+
+const server = http.createServer(async (req, res) => {
+if (req.method === ‘GET’ && req.url === ‘/api/health’) {
+return json(res, 200, {
+ok: true,
+service: ‘MARAWAN PRIV’,
+node: process.version
+});
+}
+
+if (!req.url.startsWith(’/api/’)) {
+if (req.method === ‘GET’) {
+const file = path.join(__dirname, ‘index.html’);
+
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8'
+  });
+  return fs.createReadStream(file).pipe(res);
+}
+return json(res, 404, { error: 'Not found.' });
+
+}
+
+if (rateLimit(req, res)) return;
+
+try {
+const body = await readBody(req);
+
+if (req.url === '/api/analyze' && req.method === 'POST') {
+  if (typeof body.source !== 'string') {
+    return json(res, 400, { error: 'Source is required.' });
+  }
+  return json(res, 200, {
+    findings: await analyze(body)
+  });
+}
+if (req.url === '/api/deobfuscate' && req.method === 'POST') {
+  if (typeof body.source !== 'string' || !body.source.trim()) {
+    return json(res, 400, { error: 'JavaScript source is required.' });
+  }
+  if (body.source.length > MAX_RESPONSE) {
+    return json(res, 413, { error: 'Source is too large.' });
+  }
+  return json(res, 200, await deobfuscate(body.source));
+}
+if (req.url === '/api/format' && req.method === 'POST') {
+  if (typeof body.source !== 'string') {
+    return json(res, 400, { error: 'Source is required.' });
+  }
+  const formatted = await beautify(
+    body.source,
+    body.type || 'javascript'
+  );
+  return json(res, 200, { formatted });
+}
+if (req.url === '/api/crawl' && req.method === 'POST') {
+  const url = new URL(body.url);
+  await checkURL(url);
+  const result = await crawl(url.href);
+  return json(res, 200, result);
+}
+if (req.url === '/api/export-zip' && req.method === 'POST') {
+  const url = new URL(body.url);
+  await checkURL(url);
+  const data = await crawl(url.href);
+  const filename =
+    url.hostname.replace(/[^a-z0-9.-]/gi, '_') +
+    '_BY_MARAWAN.zip';
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="${filename}"`,
+    'Cache-Control': 'no-store'
+  });
+  const zip = archiver('zip', {
+    zlib: { level: 6 }
+  });
+  zip.on('error', err => res.destroy(err));
+  zip.pipe(res);
+  zip.append(JSON.stringify({
+    brand: 'MARAWAN PRIV',
+    source: url.href,
+    createdAt: new Date().toISOString(),
+    pages: data.pages.length,
+    scripts: data.scripts.length,
+    stylesheets: data.stylesheets.length,
+    errors: data.errors
+  }, null, 2), {
+    name: 'report.json'
+  });
+  data.pages.forEach((item, i) => {
+    zip.append(item.html, {
+      name: `pages/page-${i + 1}.html`
+    });
+  });
+  data.scripts.forEach((item, i) => {
+    zip.append(item.text, {
+      name: `scripts/script-${i + 1}.js`
+    });
+  });
+  data.stylesheets.forEach((item, i) => {
+    zip.append(item.text, {
+      name: `styles/style-${i + 1}.css`
+    });
+  });
+  await zip.finalize();
+  return;
+}
+return json(res, 404, { error: 'Unknown API endpoint.' });
+
+} catch (e) {
+if (!res.headersSent) {
+json(res, 400, {
+error: e.name === ‘AbortError’
+? ‘Request timed out.’
+: e.message
+});
+}
+}
+});
+
+server.listen(PORT, () => {
+console.log(MARAWAN PRIV running on ${PORT});
 });
