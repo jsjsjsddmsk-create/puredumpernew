@@ -1,13 +1,13 @@
 {
   "name": "marawan-priv",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
-  "description": "Arabic public-source inspection workspace",
+  "description": "MARAWAN PRIV Web Tools",
   "scripts": {
     "start": "node server.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=20.18.1"
   },
   "dependencies": {
     "acorn": "8.15.0",
