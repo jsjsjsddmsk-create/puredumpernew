@@ -1,20 +1,19 @@
 {
-  "name": "marawan-priv",
-  "version": "2.0.0",
-  "private": true,
-  "description": "MARAWAN PRIV",
-  "main": "server.js",
-  "scripts": {
-    "start": "node server.js"
-  },
-  "engines": {
-    "node": "20.x"
-  },
-  "dependencies": {
-    "acorn": "^8.15.0",
-    "cheerio": "^1.1.2",
-    "postcss": "^8.5.6",
-    "archiver": "^7.0.1",
-    "prettier": "^3.6.2"
-  }
+“name”: “marawan-priv-engine-suite”,
+“version”: “26.0.0”,
+“private”: true,
+“description”: “MARAWAN PRIV - Public Website Snapshot and Static Source Analysis Tools”,
+“scripts”: {
+“start”: “node server.js”
+},
+“engines”: {
+“node”: “>=20”
+},
+“dependencies”: {
+“acorn”: “^8.15.0”,
+“cheerio”: “^1.1.2”,
+“postcss”: “^8.5.6”,
+“archiver”: “^7.0.1”,
+“prettier”: “^3.6.2”
+}
 }
