@@ -1,8 +1,8 @@
 {
   "name": "marawan-priv",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "MARAWAN PRIV public website snapshot and source analysis",
+  "description": "Arabic public-source inspection workspace",
   "scripts": {
     "start": "node server.js"
   },
@@ -10,10 +10,10 @@
     "node": ">=20"
   },
   "dependencies": {
-    "acorn": "^8.15.0",
-    "cheerio": "^1.1.2",
-    "postcss": "^8.5.6",
-    "archiver": "^7.0.1",
-    "prettier": "^3.6.2"
+    "acorn": "8.15.0",
+    "cheerio": "1.1.2",
+    "fflate": "0.8.3",
+    "postcss": "8.5.34",
+    "prettier": "3.6.2"
   }
 }
