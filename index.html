@@ -1,502 +1,118 @@
-<!DOCTYPE html>
-<html lang="en">
+<!doctype html>
+<html lang="ar" dir="rtl">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="theme-color" content="#080808">
-<meta name="description" content="MARAWAN PRIV — public website inspection and source analysis workspace.">
-<title>MARAWAN PRIV — Cyber Workspace</title>
-<style>
-:root{--bg:#080808;--panel:#101010;--panel2:#151515;--line:#292929;--red:#f12b38;--text:#f4f4f4;--muted:#858585;--green:#49d89a}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif}
-button,input,textarea,select{font:inherit}
-button{cursor:pointer}
-.topbar{height:70px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 5%;background:#0b0b0b}
-.brand{display:flex;align-items:center;gap:12px;font-weight:900;letter-spacing:1px}
-.brandmark{width:36px;height:36px;border-radius:10px;background:var(--red);display:grid;place-items:center;font-weight:1000;color:white}
-.brand em{font-style:normal;color:var(--red)}
-.version{font-size:11px;color:var(--muted);letter-spacing:1.5px}
-.version span{color:var(--red)}
-main{max-width:1200px;margin:38px auto;padding:0 20px}
-.hero{margin-bottom:25px}
-.eyebrow{color:var(--red);font-size:11px;font-weight:900;letter-spacing:2px}
-h1{font-size:clamp(28px,5vw,46px);margin:9px 0}
-.subtitle{color:var(--muted);font-size:14px;line-height:1.7}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:20px;margin-bottom:18px}
-.panel-title{font-size:13px;font-weight:900;letter-spacing:1px;margin-bottom:15px}
-.inputrow{display:flex;gap:10px}
-input,textarea,select{background:#080808;color:white;border:1px solid #303030;border-radius:9px;padding:13px;outline:none;width:100%}
-input:focus,textarea:focus,select:focus{border-color:var(--red)}
-.primary,.ghost{border:0;border-radius:9px;padding:12px 17px;font-size:12px;font-weight:900;white-space:nowrap}
-.primary{background:var(--red);color:white}
-.ghost{background:#202020;color:white;border:1px solid #363636}
-button:disabled{opacity:.5;cursor:not-allowed}
-.statusrow{display:flex;align-items:center;justify-content:space-between;margin-top:14px;color:var(--muted);font-size:11px}
-.bar{height:5px;background:#242424;border-radius:10px;margin-top:10px;overflow:hidden}
-.bar span{display:block;height:100%;width:0;background:var(--red);transition:width .3s}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}
-.stat{background:var(--panel);border:1px solid var(--line);padding:16px;border-radius:12px}
-.stat small{color:var(--muted);font-size:10px;letter-spacing:1px}
-.stat strong{display:block;font-size:24px;margin-top:7px}
-.tabs{display:flex;gap:7px;overflow:auto;padding-bottom:10px;margin:12px 0}
-.tab{background:#141414;border:1px solid var(--line);color:#aaa;padding:10px 14px;border-radius:8px;font-size:11px;font-weight:900;white-space:nowrap}
-.tab.active{background:#281012;color:white;border-color:var(--red)}
-.content{min-height:220px}
-.empty{min-height:210px;display:grid;place-items:center;text-align:center;color:var(--muted)}
-.emptyicon{font-size:30px;color:var(--red);margin-bottom:10px}
-.empty b{display:block;color:white;margin-bottom:7px}
-.empty span{font-size:12px}
-.codebox{background:#080808;border:1px solid var(--line);padding:15px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:500px;overflow:auto;font:12px/1.7 monospace;color:#ddd}
-.item{padding:13px;border:1px solid var(--line);border-radius:9px;margin-bottom:9px;background:#0b0b0b}
-.item b{font-size:12px;display:block;margin-bottom:5px}
-.item span{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
-.finding{padding:13px;border:1px solid var(--line);border-radius:9px;margin:8px 0;font-size:12px;line-height:1.6}
-.finding.ok{border-color:#1b5940}
-.finding.bad{border-color:#693038}
-.finding b{color:var(--red)}
-.tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-textarea{min-height:190px;resize:vertical;font:12px/1.6 monospace}
-.toolrow{display:grid;grid-template-columns:160px 1fr;gap:10px}
-.logline{font:11px/1.8 monospace;color:#aaa;border-bottom:1px solid #1c1c1c;padding:6px 0;overflow-wrap:anywhere}
-.logline b{color:var(--red)}
-.footer{padding:30px 0;color:#666;font-size:10px;display:flex;justify-content:space-between;gap:12px}
-.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#242424;border:1px solid #444;padding:12px 18px;border-radius:9px;font-size:12px;opacity:0;pointer-events:none;transition:.2s;z-index:20}
-.toast.show{opacity:1}
-@media(max-width:650px){
- .topbar{padding:0 17px}
- .version{font-size:9px}
- main{margin:25px auto;padding:0 13px}
- .panel{padding:15px}
- .inputrow{flex-direction:column}
- .inputrow button{width:100%}
- .stats{grid-template-columns:repeat(2,1fr)}
- .toolrow{grid-template-columns:1fr}
- .footer{flex-direction:column}
-}
-</style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a0b0f">
+  <meta name="description" content="MARAWAN PRIV — أدوات خفيفة لفحص المصادر العامة وتحليلها.">
+  <title>MARAWAN PRIV — مساحة فحص الويب</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
 </head>
 <body>
-<header class="topbar">
-  <div class="brand"><div class="brandmark">M</div><div>MARAWAN <em>PRIV</em> 🤙🏿</div></div>
-  <div class="version">MARAWAN ENGINE <span>●</span> ONLINE</div>
-</header>
+  <div class="shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="MARAWAN PRIV الصفحة الرئيسية">
+        <span class="mark" aria-hidden="true">M</span>
+        <span>MARAWAN <b>PRIV</b></span>
+      </a>
+      <div class="system"><i class="dot"></i><span id="systemState">النظام جاهز</span><span class="slash">/</span><span>v2.0</span></div>
+    </header>
 
-<main>
-  <section class="hero">
-    <div class="eyebrow">WEBSITE INSPECTION SYSTEM</div>
-    <h1>MARAWAN PRIV</h1>
-    <div class="subtitle">Inspect public website source, collect available resources, and analyze code in one workspace.</div>
-  </section>
+    <main>
+      <section class="hero">
+        <div>
+          <div class="eyebrow"><span>◆</span> أدوات فحص المصادر العامة</div>
+          <h1>افحص. <span>افهم.</span><br>واحتفظ بالنتيجة.</h1>
+          <p>أدخل رابط الموقع المسموح لك بفحصه. سنكتشف الصفحات والملفات المرتبطة ونجلب ما هو متاح تلقائياً، ثم نعرض لك ما اكتمل وما تعذّر.</p>
+        </div>
+        <div class="hero-stamp"><span class="stamp-icon">⌁</span><span>واجهة<br><strong>MARAWAN</strong></span></div>
+      </section>
 
-  <section class="panel">
-    <div class="panel-title">TARGET WEBSITE</div>
-    <div class="inputrow">
-      <input id="url" type="url" placeholder="https://example.com" autocomplete="url">
-      <button class="primary" id="go">SCAN WEBSITE ↗</button>
-    </div>
-    <div class="statusrow"><span id="status">Waiting for target</span><span id="statusTag">READY</span></div>
-    <div class="bar"><span id="bar"></span></div>
-  </section>
+      <section class="workspace" aria-label="أدوات الفحص">
+        <div class="main-column">
+          <section class="card scan-card">
+            <div class="section-head">
+              <div><span class="overline">01 / الفحص</span><h2>رابط الموقع</h2></div>
+              <span class="auto-badge"><i class="dot"></i> التأكيد: جلب تلقائي</span>
+            </div>
+            <form id="scanForm" class="url-row">
+              <label class="url-input-wrap" for="targetUrl"><span aria-hidden="true">↗</span><input id="targetUrl" type="text" inputmode="url" autocomplete="url" placeholder="example.com أو https://example.com" maxlength="2048" required></label>
+              <button id="scanButton" class="button primary" type="submit"><span>ابدأ الفحص والجلب</span><b aria-hidden="true">←</b></button>
+            </form>
+            <p class="form-note">يُضاف HTTPS تلقائياً عند ترك البروتوكول. لن تحتاج لاختيار كل ملف أو نوع مورد يدوياً.</p>
+            <div class="progress-track" aria-label="تقدم الفحص"><span id="progressBar"></span></div>
+            <div class="status-line"><span id="scanStatus">بانتظار رابط</span><span id="progressPercent">0%</span></div>
 
-  <section class="stats">
-    <div class="stat"><small>HTML PAGES</small><strong id="pages">0</strong></div>
-    <div class="stat"><small>JAVASCRIPT</small><strong id="scripts">0</strong></div>
-    <div class="stat"><small>ASSETS</small><strong id="assets">0</strong></div>
-    <div class="stat"><small>TRANSFERRED</small><strong id="bytes">0 KB</strong></div>
-  </section>
+            <div class="stats">
+              <div class="stat"><span>صفحات</span><strong id="pageCount">—</strong><small>HTML</small></div>
+              <div class="stat"><span>ملفات</span><strong id="scriptCount">—</strong><small>JavaScript</small></div>
+              <div class="stat"><span>أنماط</span><strong id="styleCount">—</strong><small>CSS</small></div>
+              <div class="stat"><span>حجم الجلب</span><strong id="byteCount">—</strong><small>من 1 MiB كحد أقصى</small></div>
+            </div>
 
-  <div class="tabs">
-    <button class="tab active" data-tab="overview">OVERVIEW</button>
-    <button class="tab" data-tab="html">HTML</button>
-    <button class="tab" data-tab="js">JAVASCRIPT</button>
-    <button class="tab" data-tab="css">CSS</button>
-    <button class="tab" data-tab="assets">ASSETS</button>
-    <button class="tab" data-tab="logs">LOGS</button>
+            <nav class="tabs" id="resultTabs" aria-label="أقسام نتيجة الفحص">
+              <button type="button" class="tab active" data-tab="summary">الملخص</button>
+              <button type="button" class="tab" data-tab="html">HTML</button>
+              <button type="button" class="tab" data-tab="javascript">JavaScript</button>
+              <button type="button" class="tab" data-tab="css">CSS</button>
+              <button type="button" class="tab" data-tab="resources">الموارد</button>
+              <button type="button" class="tab" data-tab="logs">السجل الحي <i class="live-mini"></i></button>
+            </nav>
+            <section class="pane active" id="pane-summary" aria-live="polite"><div class="empty"><span class="empty-symbol">⌕</span><strong>جاهز للفحص</strong><p>بعد إدخال رابط عام وبدء الفحص، ستظهر هنا خلاصة الموارد التي أمكن جلبها.</p></div></section>
+            <section class="pane" id="pane-html"><div class="empty compact">لم يتم جلب HTML بعد.</div></section>
+            <section class="pane" id="pane-javascript"><div class="empty compact">لم يتم جلب ملفات JavaScript بعد.</div></section>
+            <section class="pane" id="pane-css"><div class="empty compact">لم يتم جلب ملفات CSS بعد.</div></section>
+            <section class="pane" id="pane-resources"><div class="empty compact">ستظهر الموارد التي جرى جلبها هنا.</div></section>
+            <section class="pane" id="pane-logs" aria-live="polite"><div id="logList" class="log-list"><div class="empty compact">خطوات الفحص الفعلية ستظهر هنا أثناء التنفيذ.</div></div></section>
+
+            <div class="actions">
+              <button class="button secondary" id="downloadTxt" type="button" disabled>تنزيل تقرير TXT <span>↓</span></button>
+              <button class="button secondary" id="downloadZip" type="button" disabled>تصدير ZIP <span>▣</span></button>
+              <button class="button text-button" id="resetButton" type="button">مسح النتيجة</button>
+            </div>
+            <p class="disclaimer">تنبيه: المخرجات لقطة للمصادر العامة التي أمكن الوصول إليها، وليست نسخة كاملة مضمونة من الموقع أو وظائفه. لا ينفّذ هذا الموقع الشيفرات التي يجلبها.</p>
+          </section>
+
+          <section class="card analyzer-card">
+            <div class="section-head"><div><span class="overline">02 / أدوات المصدر</span><h2>تحليل وتنسيق الكود</h2></div><span class="tool-count">HTML · JS · CSS</span></div>
+            <label class="sr-only" for="sourceType">نوع المصدر</label>
+            <div class="analyzer-controls"><select id="sourceType"><option value="html">HTML</option><option value="javascript">JavaScript</option><option value="css">CSS</option></select><button id="usePageHtml" type="button" class="button secondary" disabled>استخدم HTML المفحوص</button><span class="field-hint">بحد أقصى 300 KB</span></div>
+            <label class="sr-only" for="sourceInput">ألصق الكود المراد تحليله أو تنسيقه</label>
+            <textarea id="sourceInput" spellcheck="false" placeholder="ألصق كود HTML أو JavaScript أو CSS هنا..."></textarea>
+            <div class="analyzer-actions"><button id="analyzeButton" class="button primary small" type="button">حلّل المصدر</button><button id="formatButton" class="button secondary small" type="button">نسّق الكود</button></div>
+            <div id="analysisResults" class="findings" aria-live="polite"></div>
+          </section>
+        </div>
+
+        <aside class="side-column">
+          <section class="card side-card">
+            <span class="overline">حالة النظام</span>
+            <div class="backend-status"><i class="dot" id="backendDot"></i><span id="backendStatus">جارٍ التحقق من الخادم…</span></div>
+            <div class="side-rule"></div>
+            <h3>أدوات فعلية</h3>
+            <div class="feature"><span>↗</span><div><b>جلب عام آمن</b><small>HTTP/HTTPS مع حظر العناوين المحلية.</small></div></div>
+            <div class="feature"><span>◎</span><div><b>اكتشاف تلقائي</b><small>صفحات الموقع وروابط موارده دون تحديد يدوي.</small></div></div>
+            <div class="feature"><span>⌘</span><div><b>تحليل وتنسيق</b><small>محللات HTML وJavaScript وCSS وأداة Prettier.</small></div></div>
+          </section>
+          <section class="card side-card limits-card">
+            <span class="overline">حدود واضحة</span>
+            <div class="limit"><b>6</b><span>صفحات كحد أقصى</span></div>
+            <div class="limit"><b>30</b><span>مورد مكتشف كحد أقصى</span></div>
+            <div class="limit"><b>1 MiB</b><span>بيانات لكل فحص</span></div>
+            <p>قد تمنع بعض المواقع الطلبات الآلية أو تتطلب تسجيل دخول. لا نحاول تجاوز الحماية أو قراءة الصفحات الخاصة.</p>
+          </section>
+          <section class="card side-card quick-card">
+            <span class="overline">طريقة الاستخدام</span>
+            <p><b>01</b> اكتب عنوان موقع عام.</p>
+            <p><b>02</b> ابدأ الفحص؛ الجلب يعمل تلقائياً.</p>
+            <p><b>03</b> راقب السجل ثم اعرض أو نزّل النتيجة.</p>
+          </section>
+        </aside>
+      </section>
+    </main>
+    <footer><span>© MARAWAN PRIV · أدوات للمصادر العامة</span><span>لا تسجيل دخول · لا تنفيذ للكود المفحوص</span></footer>
   </div>
-
-  <section class="panel content">
-    <div class="panel-title" id="contentTitle">OVERVIEW</div>
-    <div id="overview" class="empty">
-      <div><div class="emptyicon">⌁</div><b>Waiting for scan</b><span>Enter a public website URL to begin.</span></div>
-    </div>
-    <div id="html" hidden></div>
-    <div id="js" hidden></div>
-    <div id="css" hidden></div>
-    <div id="assets" hidden></div>
-    <div id="logs" hidden></div>
-    <div class="tools">
-      <button class="ghost" id="download">↓ DOWNLOAD TXT</button>
-      <button class="ghost" id="projectZip">▣ EXPORT FULL ZIP</button>
-      <button class="ghost" id="copy">COPY HTML</button>
-      <button class="ghost" id="clear">CLEAR</button>
-    </div>
-  </section>
-
-  <section class="panel">
-    <div class="panel-title">SOURCE ANALYZER</div>
-    <div class="toolrow">
-      <select id="sourceType">
-        <option value="javascript">JavaScript</option>
-        <option value="html">HTML</option>
-        <option value="css">CSS</option>
-      </select>
-      <button class="primary" id="analyze">ANALYZE SOURCE</button>
-    </div>
-    <textarea id="sourceInput" placeholder="Paste HTML, JavaScript or CSS source here..."></textarea>
-    <div class="tools">
-      <button class="ghost" id="beautify">✦ BEAUTIFY CODE</button>
-    </div>
-    <div id="findings"></div>
-  </section>
-
-  <footer class="footer">
-    <span>© MARAWAN PRIV — WEB INSPECTION WORKSPACE</span>
-    <span>BUILT FOR CLEAN WORKFLOWS</span>
-  </footer>
-</main>
-
-<div class="toast" id="toast"></div>
-
-<script>
-const $=id=>document.getElementById(id);
-let scanData=null;
-let activeHtml='';
-let scripts=[];
-let styles=[];
-let assets=[];
-let logs=[];
-
-function toast(message){
- const el=$('toast');
- el.textContent=message;
- el.classList.add('show');
- setTimeout(()=>el.classList.remove('show'),2600);
-}
-
-function setStatus(message,tag){
- $('status').textContent=message;
- $('statusTag').textContent=tag;
-}
-
-function log(message){
- logs.unshift({time:new Date().toLocaleTimeString(),message});
- renderLogs();
-}
-
-function esc(value){
- return String(value??'').replace(/[&<>"']/g,c=>({
-  '&':'&amp;',
-  '<':'&lt;',
-  '>':'&gt;',
-  '"':'&quot;',
-  "'":'&#39;'
- }[c]));
-}
-
-function activateTab(name){
- document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
- ['overview','html','js','css','assets','logs'].forEach(id=>{
-  $(id).hidden=id!==name;
- });
- $('contentTitle').textContent=name.toUpperCase();
-}
-
-document.querySelectorAll('.tab').forEach(b=>{
- b.addEventListener('click',()=>activateTab(b.dataset.tab));
-});
-
-function renderCode(id,title,source){
- $(id).innerHTML=`<div class="panel-title">${esc(title)}</div><pre class="codebox">${esc(source||'No source found.')}</pre>`;
-}
-
-function renderList(id,items,emptyTitle){
- if(!items.length){
-  $(id).innerHTML=`<div class="empty"><div><b>No ${esc(emptyTitle)} found</b><span>Nothing was collected for this section.</span></div></div>`;
-  return;
- }
- $(id).innerHTML=items.map(item=>`
-  <div class="item">
-   <b>${esc(item.title||item.type||'Resource')}</b>
-   <span>${esc(item.url||'')}</span>
-  </div>
- `).join('');
-}
-
-function renderLogs(){
- $('logs').innerHTML=logs.length
-  ?logs.map(x=>`<div class="logline"><b>[${esc(x.time)}]</b> ${esc(x.message)}</div>`).join('')
-  :'<div class="empty">No logs yet.</div>';
-}
-
-function renderResults(data){
- scanData=data;
- const page=data.pages?.[0];
- activeHtml=page?.html||'';
- scripts=data.scripts||[];
- styles=data.stylesheets||[];
- assets=data.assets||[];
-
- $('pages').textContent=data.pages?.length||0;
- $('scripts').textContent=scripts.length;
- $('assets').textContent=assets.length;
-
- const total=[...scripts,...styles].reduce((sum,x)=>sum+(x.text?.length||0),activeHtml.length);
- $('bytes').textContent=(total/1024).toFixed(1)+' KB';
-
- $('overview').innerHTML=`
-  <div class="finding ok"><b>SCAN COMPLETED</b><br>Website inspection finished.</div>
-  <div class="finding">Pages collected: ${data.pages?.length||0}</div>
-  <div class="finding">JavaScript files: ${scripts.length}</div>
-  <div class="finding">Stylesheets: ${styles.length}</div>
-  <div class="finding">Detected assets: ${assets.length}</div>
-  <div class="finding">Errors: ${data.errors?.length||0}</div>
- `;
-
- renderCode('html','PAGE SOURCE',activeHtml||'No HTML source found.');
-
- renderList('js',scripts.map(x=>({
-  title:x.url.split('/').pop()||x.url,
-  url:x.url,
-  type:'JAVASCRIPT'
- })),'JAVASCRIPT');
-
- renderList('css',styles.map(x=>({
-  title:x.url.split('/').pop()||x.url,
-  url:x.url,
-  type:'STYLESHEET'
- })),'CSS');
-
- renderList('assets',assets.map(x=>({
-  title:x.url.split('/').pop()||x.url,
-  url:x.url,
-  type:x.type
- })),'ASSET');
-
- if(data.errors?.length){
-  data.errors.forEach(x=>log(`ERROR ${x.url}: ${x.error}`));
- }else{
-  log('Scan completed successfully.');
- }
-}
-
-async function postJSON(path,body){
- const r=await fetch(path,{
-  method:'POST',
-  headers:{'Content-Type':'application/json'},
-  body:JSON.stringify(body)
- });
- let data;
- try{data=await r.json()}
- catch{throw new Error('The server returned an unreadable response.')}
- if(!r.ok)throw new Error(data.error||`Request failed (${r.status})`);
- return data;
-}
-
-$('go').addEventListener('click',async()=>{
- const raw=$('url').value.trim();
- if(!raw){
-  toast('Enter a website URL first.');
-  $('url').focus();
-  return;
- }
-
- let url;
- try{
-  url=new URL(raw.includes('://')?raw:'https://'+raw);
-  if(!['http:','https:'].includes(url.protocol))throw 0;
- }catch{
-  toast('Enter a valid HTTP or HTTPS URL.');
-  return;
- }
-
- $('url').value=url.href;
- $('go').disabled=true;
- $('bar').style.width='18%';
- setStatus('Connecting to target','SCANNING');
- log(`Started scan: ${url.href}`);
-
- try{
-  $('bar').style.width='48%';
-  const data=await postJSON('/api/crawl',{url:url.href});
-  $('bar').style.width='100%';
-  renderResults(data);
-  setStatus('Scan completed','ONLINE');
-  activateTab('overview');
-  toast('Scan completed successfully.');
- }catch(e){
-  setStatus('Scan failed','ERROR');
-  log(`Scan failed: ${e.message}`);
-  toast(e.message);
-  $('overview').innerHTML=`<div class="finding bad">${esc(e.message)}</div>`;
-  $('bar').style.width='0%';
- }finally{
-  $('go').disabled=false;
- }
-});
-
-$('url').addEventListener('keydown',e=>{
- if(e.key==='Enter')$('go').click();
-});
-
-$('download').addEventListener('click',()=>{
- if(!activeHtml){
-  toast('No page source to save yet.');
-  return;
- }
-
- let host='website';
- try{
-  host=new URL($('url').value).hostname.replace(/^www\./i,'')||'website';
- }catch{}
-
- const safeName=host.replace(/[^a-z0-9.-]/gi,'_').replace(/\.+/g,'.');
- const a=document.createElement('a');
- a.href=URL.createObjectURL(new Blob([activeHtml],{type:'text/plain;charset=utf-8'}));
- a.download=`${safeName}_BY_MARAWAN.txt`;
- a.click();
- setTimeout(()=>URL.revokeObjectURL(a.href),1000);
- toast('TXT source file created.');
-});
-
-$('projectZip').addEventListener('click',async()=>{
- const raw=$('url').value.trim();
- if(!raw){
-  toast('Enter and scan a website URL first.');
-  return;
- }
-
- let url;
- try{
-  url=new URL(raw.includes('://')?raw:'https://'+raw);
- }catch{
-  toast('Enter a valid website URL.');
-  return;
- }
-
- const b=$('projectZip');
- b.disabled=true;
- b.textContent='BUILDING ZIP...';
- setStatus('Building website archive','EXPORTING');
-
- try{
-  const r=await fetch('/api/export-zip',{
-   method:'POST',
-   headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({url:url.href})
-  });
-
-  if(!r.ok){
-   let d={};
-   try{d=await r.json()}catch{}
-   throw new Error(d.error||`Export failed (${r.status})`);
-  }
-
-  const blob=await r.blob();
-  const a=document.createElement('a');
-  a.href=URL.createObjectURL(blob);
-  a.download=`${url.hostname.replace(/^www\./i,'').replace(/[^a-z0-9.-]/gi,'_')}_BY_MARAWAN.zip`;
-  a.click();
-
-  setTimeout(()=>URL.revokeObjectURL(a.href),3000);
-  toast('Website ZIP created.');
-  setStatus('Export completed','ONLINE');
- }catch(e){
-  toast(e.message);
-  setStatus('Export failed','ERROR');
- }finally{
-  b.disabled=false;
-  b.textContent='▣ EXPORT FULL ZIP';
- }
-});
-
-$('copy').addEventListener('click',async()=>{
- if(!activeHtml){
-  toast('No source to copy.');
-  return;
- }
- try{
-  await navigator.clipboard.writeText(activeHtml);
-  toast('Source copied.');
- }catch{
-  toast('Clipboard access is unavailable in this browser.');
- }
-});
-
-$('clear').addEventListener('click',()=>{
- scanData=null;
- activeHtml='';
- logs=[];
- $('url').value='';
- ['pages','scripts','assets','bytes'].forEach(id=>$(id).textContent='0');
- $('bar').style.width='0%';
- setStatus('Waiting for target','READY');
-
- ['overview','html','js','css','assets'].forEach(id=>{
-  $(id).innerHTML='<div class="empty"><div><div class="emptyicon">⌁</div><b>Waiting for scan</b><span>Start a scan to view results here.</span></div></div>';
- });
-
- renderLogs();
- activateTab('overview');
- toast('Workspace reset.');
-});
-
-$('beautify').addEventListener('click',async()=>{
- const source=$('sourceInput').value;
- if(!source.trim()){
-  toast('Paste source code first.');
-  return;
- }
-
- const b=$('beautify');
- b.disabled=true;
- b.textContent='FORMATTING...';
-
- try{
-  const data=await postJSON('/api/format',{
-   source,
-   type:$('sourceType').value
-  });
-  $('sourceInput').value=data.formatted;
-  toast('Code formatted for readability.');
- }catch(e){
-  toast(e.message);
- }finally{
-  b.disabled=false;
-  b.textContent='✦ BEAUTIFY CODE';
- }
-});
-
-$('analyze').addEventListener('click',async()=>{
- const source=$('sourceInput').value;
- if(!source.trim()){
-  toast('Paste source code first.');
-  return;
- }
-
- $('analyze').disabled=true;
- $('findings').innerHTML='<div class="finding">Analyzing source...</div>';
-
- try{
-  const data=await postJSON('/api/analyze',{
-   source,
-   type:$('sourceType').value
-  });
-
-  $('findings').innerHTML=(data.findings||[]).map(f=>`
-   <div class="finding ${f.ok?'ok':'bad'}">
-    <b>${f.ok?'✓':'!'} ${esc(f.engine)}</b><br>
-    ${esc(f.message)}
-   </div>
-  `).join('')||'<div class="finding">No findings returned.</div>';
- }catch(e){
-  $('findings').innerHTML=`<div class="finding bad">${esc(e.message)}</div>`;
- }finally{
-  $('analyze').disabled=false;
- }
-});
-
-renderLogs();
-</script>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
