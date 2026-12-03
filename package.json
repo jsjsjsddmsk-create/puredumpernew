@@ -1,0 +1,9 @@
+{
+  "name": "pure-dumper-engine-suite",
+  "version": "26.0.0",
+  "private": true,
+  "description": "Public website snapshot and static source analysis tools",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "acorn": "^8.15.0", "cheerio": "^1.1.2", "postcss": "^8.5.6" }
+}
