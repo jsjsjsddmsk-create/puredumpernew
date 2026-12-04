@@ -12,6 +12,9 @@ const postcss = require('postcss');
 const prettier = require('prettier');
 const luaparse = require('luaparse');
 const JSZip = require('jszip');
+const babelParser = require('@babel/parser');
+const esprima = require('esprima');
+const terser = require('terser');
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT = __dirname;
@@ -22,6 +25,7 @@ const MAX_PAGES = 5;
 const MAX_ASSETS = 70;
 const TIMEOUT = 16000;
 const rate = new Map();
+const BLOCKED_HOSTS = new Set(['marawan-deobf.onrender.com']);
 
 function private4(ip) {
   const p=ip.split('.').map(Number); if(p.length!==4 || p.some(x=>!Number.isInteger(x)||x<0||x>255)) return true;
@@ -37,6 +41,7 @@ async function assertPublic(url) {
   if(!['http:','https:'].includes(url.protocol)) throw new Error('Only public HTTP/HTTPS URLs are supported.');
   if(url.username||url.password) throw new Error('URLs containing credentials are not allowed.');
   const host=url.hostname.toLowerCase().replace(/^\[|\]$/g,'');
+  if(BLOCKED_HOSTS.has(host)||[...BLOCKED_HOSTS].some(x=>host.endsWith('.'+x))) throw new Error('BLACKLIST: this target is blocked by MARAWAN DUMP.');
   if(!host||host==='localhost'||host.endsWith('.localhost')||host.endsWith('.local')) throw new Error('Blocked destination: host is not public.');
   const kind=net.isIP(host);
   if(kind===4&&private4(host)) throw new Error('Blocked destination: private/reserved IPv4 address.');
@@ -274,7 +279,7 @@ async function buildSnapshot(raw){
     const html='<!DOCTYPE html>\n'+$.html();files.set(filePath,Buffer.from(html));
     page.localPath=filePath;page.outputBytes=Buffer.byteLength(html);
   });
-  return {pages,files,errors,resourceCount:resourceMap.size,totalBytes:total,assetCount:urlToPath.size};
+  return {pages,files,errors,resourceCount:resourceMap.size,totalBytes:total,assetCount:urlToPath.size,limited:pages.length>=MAX_PAGES||resourceMap.size>=MAX_ASSETS||total>=MAX_TOTAL||errors.some(e=>/limit reached|exceeds/i.test(e.error||''))};
 }
 function staticDecode(source){let out=String(source),notes=[];const apply=(name,fn)=>{const before=out;try{out=fn(out);if(out!==before)notes.push(name);}catch{}};
   apply('Unicode escapes',x=>x.replace(/\\u\{([\da-f]+)\}|\\u([\da-f]{4})/gi,(m,a,b)=>{const n=parseInt(a||b,16);return n<=0x10ffff?String.fromCodePoint(n):m;}));
@@ -288,11 +293,21 @@ async function analyze({source='',type='auto',decode=true}){
   source=String(source);if(source.length>2_000_000)throw Object.assign(new Error('Source is larger than 2 MB.'),{status:413});
   const t=type==='auto'?detect(source):type.toLowerCase();const findings=[];let formatted=null,decoded=decode===false?{text:source,notes:[]}:staticDecode(source);
   if(['js','javascript'].includes(t)){
-    try{const ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'unambiguous',allowHashBang:true});let functions=0,calls=0,imports=0,strings=0;
-      (function walk(n){if(!n||typeof n!=='object')return;if(/Function/.test(n.type))functions++;if(n.type==='CallExpression')calls++;if(n.type==='ImportDeclaration'||n.type==='ExportNamedDeclaration'&&n.source)imports++;if(n.type==='Literal'&&typeof n.value==='string')strings++;for(const v of Object.values(n)){if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object'&&typeof v.type==='string')walk(v);}})(ast);
-      findings.push({engine:'Acorn AST',ok:true,message:`Valid JavaScript syntax. ${functions} function nodes, ${calls} call expressions, ${imports} module references, ${strings} string literals.`});
-    }catch(e){findings.push({engine:'Acorn AST',ok:false,message:`Syntax issue at line ${e.loc?.line||'?'}: ${e.message}`});}
-    try{formatted=await prettier.format(source,{parser:'babel',semi:true,singleQuote:true});}catch(e){findings.push({engine:'Prettier',ok:false,message:e.message});}
+    let ast=null,parserName='Babel Parser';
+    try{ast=babelParser.parse(source,{sourceType:'unambiguous',errorRecovery:false,allowReturnOutsideFunction:true,plugins:['jsx','typescript','decorators-legacy','classProperties','dynamicImport','importMeta','topLevelAwait']});}
+    catch(babelError){
+      try{ast=esprima.parseScript(source,{loc:true,tolerant:false});parserName='Esprima';}
+      catch(esprimaError){findings.push({engine:'Babel + Esprima',ok:false,message:`Parse failed: ${babelError.message}; fallback: ${esprimaError.message}`});}
+    }
+    if(ast){let functions=0,calls=0,imports=0,strings=0,nodes=0;
+      (function walk(n){if(!n||typeof n!=='object')return;if(typeof n.type==='string'){nodes++;if(/Function/.test(n.type))functions++;if(n.type==='CallExpression')calls++;if(n.type==='ImportDeclaration'||n.type==='ExportNamedDeclaration'&&n.source)imports++;if((n.type==='StringLiteral'||n.type==='Literal')&&typeof n.value==='string')strings++;}for(const v of Object.values(n)){if(Array.isArray(v))v.forEach(walk);else if(v&&typeof v==='object'&&typeof v.type==='string')walk(v);}})(ast);
+      findings.push({engine:parserName+' AST',ok:true,message:`Parsed successfully. ${nodes} AST nodes, ${functions} functions, ${calls} calls, ${imports} imports, ${strings} string literals.`});
+    }
+    try{formatted=await prettier.format(source,{parser:'babel',semi:true,singleQuote:true});}catch(e){
+      try{const min=await terser.minify(source,{compress:false,mangle:false,format:{beautify:true,comments:'all'}});if(min.code)formatted=min.code;findings.push({engine:'Terser',ok:true,message:'Terser beautifier fallback completed without compression or name mangling.'});}
+      catch(te){findings.push({engine:'Prettier / Terser',ok:false,message:te.message||e.message});}
+    }
+    if(formatted===null){try{const min=await terser.minify(source,{compress:false,mangle:false,format:{beautify:true,comments:'all'}});formatted=min.code||null;if(formatted)findings.push({engine:'Terser',ok:true,message:'Formatted with compression and mangling disabled.'});}catch(e){findings.push({engine:'Terser',ok:false,message:e.message});}}
   }else if(t==='css'){
     try{const root=postcss.parse(source);let rules=0,declarations=0;root.walkRules(()=>rules++);root.walkDecls(()=>declarations++);findings.push({engine:'PostCSS',ok:true,message:`Valid CSS parse. ${rules} rules and ${declarations} declarations.`});}catch(e){findings.push({engine:'PostCSS',ok:false,message:`Line ${e.line||'?'}: ${e.reason||e.message}`});}
     try{formatted=await prettier.format(source,{parser:'css'});}catch(e){findings.push({engine:'Prettier',ok:false,message:e.message});}
@@ -310,19 +325,21 @@ async function analyze({source='',type='auto',decode=true}){
 function detect(s){if(/<!doctype html|<html[\s>]/i.test(s))return'html';if(/^\s*[\[{]/.test(s)){try{JSON.parse(s);return'json';}catch{}}if(/@media|@import|\{[^{}]*:[^{};]+;?\s*\}/.test(s)&&!/<\w/.test(s))return'css';if(/\blocal\s+\w+\s*=|\bthen\b[\s\S]*\bend\b/.test(s))return'lua';if(/\b(const|let|var|function|import|export)\b/.test(s))return'javascript';return'text';}
 async function route(req,res){
   const url=new URL(req.url,'http://localhost');
-  if(req.method==='GET'&&url.pathname==='/api/health')return send(res,200,{ok:true,service:'MARAWAN DUMP',node:process.version,engines:['Cheerio','Acorn','PostCSS','Prettier','Lua parser','JSZip']});
+  if(req.method==='GET'&&url.pathname==='/api/health')return send(res,200,{ok:true,service:'MARAWAN DUMP',node:process.version,engines:['Cheerio','Babel Parser','Esprima','Acorn','Terser','PostCSS','Prettier','Lua Parser','JSZip']});
   if(req.method==='POST'&&url.pathname==='/api/analyze'){if(rateLimit(req,res))return;const body=await readBody(req);return send(res,200,await analyze(body));}
   if(req.method==='POST'&&url.pathname==='/api/scan'){
     if(rateLimit(req,res))return;const body=await readBody(req);if(typeof body.url!=='string')return send(res,400,{error:'Enter a valid website URL.'});
     let target;try{target=new URL(body.url.includes('://')?body.url:'https://'+body.url);}catch{return send(res,400,{error:'Invalid website URL.'});}
     const snap=await buildSnapshot(target.href);if(!snap.pages.length)return send(res,502,{error:'No public HTML page could be retrieved.',details:snap.errors});
+    if(snap.limited)return send(res,422,{error:'THE WEBSITE IS TOO LONGER I CANT DEOBF ALL',warning:true,details:snap.errors});
     const main=snap.pages[0];const htmlAnalysis=await analyze({source:main.html,type:'html'});
-    return send(res,200,{ok:true,target:main.url,title:main.title,pages:snap.pages.map(p=>({url:p.url,title:p.title,path:p.localPath})),assets:snap.assetCount,bytes:snap.totalBytes,files:snap.files.size,errors:snap.errors,findings:htmlAnalysis.findings,notes:['Only publicly accessible front-end resources are included.','Server-side code, databases, authenticated content and runtime-only data are not downloadable.']});
+    return send(res,200,{ok:true,limited:snap.limited,warning:snap.limited?'THE WEBSITE IS TOO LONGER I CANT DEOBF ALL':null,target:main.url,title:main.title,pages:snap.pages.map(p=>({url:p.url,title:p.title,path:p.localPath})),assets:snap.assetCount,bytes:snap.totalBytes,files:snap.files.size,errors:snap.errors,findings:htmlAnalysis.findings,notes:['Only publicly accessible front-end resources are included.','Server-side code, databases, authenticated content and runtime-only data are not downloadable.']});
   }
   if(req.method==='POST'&&url.pathname==='/api/export'){
     if(rateLimit(req,res))return;const body=await readBody(req);if(typeof body.url!=='string')return send(res,400,{error:'Enter a valid website URL.'});
     let target;try{target=new URL(body.url.includes('://')?body.url:'https://'+body.url);}catch{return send(res,400,{error:'Invalid website URL.'});}
     const snap=await buildSnapshot(target.href);if(!snap.pages.length)return send(res,502,{error:'Snapshot failed: no public HTML page was retrieved.',details:snap.errors});
+    if(snap.limited)return send(res,422,{error:'THE WEBSITE IS TOO LONGER I CANT DEOBF ALL',warning:true,details:snap.errors});
     const zip=new JSZip();for(const [name,data] of snap.files)zip.file(name,data);
     zip.file('MARAWAN-REPORT.json',JSON.stringify({tool:'MARAWAN DUMP',target:snap.pages[0].url,createdAt:new Date().toISOString(),pages:snap.pages.map(p=>({url:p.url,path:p.localPath,title:p.title})),assetCount:snap.assetCount,totalBytes:snap.totalBytes,errors:snap.errors,limitations:['Public client-side snapshot only.','No private server-side source, database, login-only content or runtime-generated state.']},null,2));
     const buffer=await zip.generateAsync({type:'nodebuffer',compression:'DEFLATE',compressionOptions:{level:6}});
