@@ -1,5 +1,5 @@
 {
-  "name": "marawan-priv-engine-suite",
+  "name": "pure-dumper-engine-suite",
   "version": "26.0.0",
   "private": true,
   "description": "Public website snapshot and static source analysis tools",
@@ -12,8 +12,6 @@
   "dependencies": {
     "acorn": "^8.15.0",
     "cheerio": "^1.1.2",
-    "postcss": "^8.5.6",
-    "archiver": "^7.0.1",
-    "prettier": "^3.6.2"
+    "postcss": "^8.5.6"
   }
 }
