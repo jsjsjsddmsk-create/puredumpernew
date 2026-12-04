@@ -1,10 +1,12 @@
 {
-  "name": "pure-dumper-engine-suite",
-  "version": "26.0.0",
+  "name": "marawan-dump",
+  "version": "2.0.0",
   "private": true,
-  "description": "Public website snapshot and static source analysis tools",
+  "description": "MARAWAN DUMP - Web Analysis Engine",
+  "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "check": "node --check server.js"
   },
   "engines": {
     "node": ">=20"
@@ -12,6 +14,9 @@
   "dependencies": {
     "acorn": "^8.15.0",
     "cheerio": "^1.1.2",
-    "postcss": "^8.5.6"
+    "jszip": "^3.10.1",
+    "luaparse": "^0.3.1",
+    "postcss": "^8.5.6",
+    "prettier": "^3.6.2"
   }
 }
